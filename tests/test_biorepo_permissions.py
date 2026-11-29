@@ -41,7 +41,8 @@ PRE_EXISTING_DIGEST = "e8c5db36667aa486bdff223c1f1babc72139a7c942bde3285c697c13d
 
 def test_pre_existing_permissions_are_unchanged():
     """Every non-biorepo registry entry is exactly what it was before this change."""
-    others = {name: perm.as_dict() for name, perm in REGISTRY.items() if name not in BIOREPO}
+    others = {name: perm.as_dict() for name, perm in REGISTRY.items()
+              if name not in BIOREPO and not name.startswith("lakehouse.")}  # lakehouse.*: ADR-LH-001
     assert len(others) == PRE_EXISTING_COUNT
     digest = hashlib.sha256(json.dumps(others, sort_keys=True).encode()).hexdigest()
     assert digest == PRE_EXISTING_DIGEST

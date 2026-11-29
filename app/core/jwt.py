@@ -140,6 +140,24 @@ def create_toolserver_registration_token(*, client_id: str, organization_id: int
     })
 
 
+def create_lakehouse_delegation_token(*, client_id: str, user_id: int, organization_id: int, permissions: list[str],
+                                      delegation_id: str, issued_at: datetime, lifetime_seconds: int) -> str:
+    """Issue a Lakehouse-API-only delegation (ADR-LH-001). Same principal
+    split as create_delegated_execution_token (service `client_id` + user
+    `sub`), but its own audience and type so neither the ToolServer nor the
+    platform verifier ever accepts it, and an explicit `iss` because the
+    Lakehouse introspection path requires it. No `email` or other personal
+    data. `issued_at` is shared with the grant row so token `exp` and grant
+    `expires_at` are identical."""
+    return _sign({
+        "sub": str(user_id), "client_id": client_id, "org_id": organization_id,
+        "permissions": sorted(set(permissions)), "delegation_id": delegation_id,
+        "type": "lakehouse_delegation", "iat": issued_at,
+        "exp": issued_at + timedelta(seconds=lifetime_seconds),
+        "jti": delegation_id, "aud": "lakehouse-api", "iss": settings.JWT_ISSUER,
+    })
+
+
 def create_oauth_state_token(provider: str, code_verifier: str | None = None):
     """Short-lived, self-contained CSRF token for the OAuth authorize step.
     Avoids needing server-side session storage — verified purely by
