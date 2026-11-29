@@ -121,6 +121,12 @@ class AuditEventType:
     DELEGATED_EXECUTION_TOKEN_DENIED = "delegated_execution_token_denied"
     TOOLSERVER_REGISTRATION_TOKEN_ISSUED = "toolserver_registration_token_issued"
     TOOLSERVER_REGISTRATION_TOKEN_DENIED = "toolserver_registration_token_denied"
+    # ADR-LH-001 Workbench -> Lakehouse API delegation. Introspection writes
+    # an audit row only when the *caller* is refused (or first rate-limited);
+    # per-token invalid answers go to the service log with a category only.
+    LAKEHOUSE_DELEGATION_TOKEN_ISSUED = "lakehouse_delegation_token_issued"
+    LAKEHOUSE_DELEGATION_TOKEN_DENIED = "lakehouse_delegation_token_denied"
+    LAKEHOUSE_DELEGATION_INTROSPECTION_DENIED = "lakehouse_delegation_introspection_denied"
     # PR11.5.2 (Enterprise TOTP MFA Enrollment). See
     # docs/pr11-totp-enrollment-discovery.md. MFA_RESET_BY_ADMIN and
     # MFA_RECOVERY_USED (named in PR11.5.1's own roadmap) are deliberately

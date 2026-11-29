@@ -157,6 +157,16 @@ BIOREPO_NAMES = {
     "biorepo.admin": PermissionCategory.DATASET,
 }
 
+# Scientific Lakehouse (ADR-LH-001): two delegable user permissions plus two
+# service-identity scopes. Granted to no default role; lakehouse.admin is
+# intentionally absent (C-1).
+LAKEHOUSE_NAMES = {
+    "lakehouse.read": PermissionCategory.DATASET,
+    "lakehouse.write": PermissionCategory.DATASET,
+    "lakehouse.delegate": PermissionCategory.DATASET,
+    "lakehouse.introspect": PermissionCategory.DATASET,
+}
+
 GLOBAL_LEGACY_NAMES = {
     "manage_roles",
     "manage_licenses",
@@ -450,7 +460,7 @@ def test_registry_contains_exactly_the_expected_names():
         | set(MODEL_REGISTRY_READ_NAMES.keys()) | set(SERVICE_MINT_NAMES.keys())
         | set(DELEGATED_EXECUTION_NAMES.keys()) | set(RAG_NAMES.keys())
         | set(WORKSPACE_LAUNCH_NAMES.keys()) | set(LICENSE_ISSUE_NAMES.keys())
-        | set(BIOREPO_NAMES.keys())
+        | set(BIOREPO_NAMES.keys()) | set(LAKEHOUSE_NAMES.keys())
     )
 
 
@@ -634,7 +644,7 @@ def test_registry_stats_totals_match_registry_size():
         + len(MODEL_REGISTRY_OWNERSHIP_NAMES) + len(MODEL_REGISTRY_READ_NAMES)
         + len(SERVICE_MINT_NAMES) + len(DELEGATED_EXECUTION_NAMES) + len(RAG_NAMES)
         + len(WORKSPACE_LAUNCH_NAMES) + len(LICENSE_ISSUE_NAMES)
-        + len(BIOREPO_NAMES)
+        + len(BIOREPO_NAMES) + len(LAKEHOUSE_NAMES)
     )
 
 
@@ -667,8 +677,9 @@ def test_registry_stats_by_scope_sums_to_total():
     # RAG_NAMES above) + 1 (toolserver.register -- see
     # DELEGATED_EXECUTION_NAMES above) + 1 (provider_keys.manage -- M15,
     # BYOK provider-key storage) + 3 (biorepo.read/write/admin -- see
-    # BIOREPO_NAMES above).
-    assert stats["by_scope"]["both"] == 22
+    # BIOREPO_NAMES above) + 4 (lakehouse.read/write/delegate/introspect --
+    # see LAKEHOUSE_NAMES above).
+    assert stats["by_scope"]["both"] == 26
 
 
 def test_registry_stats_by_category_sums_to_total():

@@ -186,6 +186,60 @@ _register(
     )
 )
 
+# Scientific Lakehouse (ADR-LH-001, accepted 2026-11-27). Additive vocabulary:
+# no DB rows and no default role receives any of them (D-2, C-2: real role
+# grants need owner review). `lakehouse.read`/`lakehouse.write` are the only
+# delegable user permissions; `lakehouse.admin` is deliberately NOT registered
+# in Phase 5-G (C-1), so it can be neither granted nor delegated.
+# `lakehouse.delegate` / `lakehouse.introspect` are service-identity scopes
+# (OAuth client scopes must be registered names): the Workbench client and the
+# dedicated Lakehouse API client respectively, never both on one client
+# (D-12). Both are privileged for the service-mint path.
+_register(
+    PermissionDef(
+        name="lakehouse.read", resource="lakehouse", action="read",
+        scope=PermissionScope.BOTH, category=PermissionCategory.DATASET,
+        description=(
+            "Read Scientific Lakehouse data and jobs visible to the caller's organization, "
+            "including published Gold export."
+        ),
+        legacy=False,
+    )
+)
+
+_register(
+    PermissionDef(
+        name="lakehouse.write", resource="lakehouse", action="write",
+        scope=PermissionScope.BOTH, category=PermissionCategory.DATASET,
+        description="Submit and requeue Scientific Lakehouse ingest jobs in the caller's organization.",
+        legacy=False,
+    )
+)
+
+_register(
+    PermissionDef(
+        name="lakehouse.delegate", resource="lakehouse", action="delegate",
+        scope=PermissionScope.BOTH, category=PermissionCategory.DATASET,
+        description=(
+            "Authorize a registered service identity (Workbench) to request short-lived, user-delegated "
+            "Lakehouse API credentials. Service-only; grants no data access by itself."
+        ),
+        legacy=False,
+    )
+)
+
+_register(
+    PermissionDef(
+        name="lakehouse.introspect", resource="lakehouse", action="introspect",
+        scope=PermissionScope.BOTH, category=PermissionCategory.DATASET,
+        description=(
+            "Authorize the dedicated Lakehouse API service identity to introspect Lakehouse delegations. "
+            "Service-only; cannot be combined with lakehouse.delegate on one client."
+        ),
+        legacy=False,
+    )
+)
+
 
 # --- Platform (global) permissions -- legacy -------------------------------
 

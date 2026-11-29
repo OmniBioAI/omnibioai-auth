@@ -1,2 +1,2 @@
 pytest==9.1.1
-fakeredis[lua]==2.39.0
+fakeredis[lua]==2.41.0

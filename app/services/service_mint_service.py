@@ -39,6 +39,7 @@ MINT_PRIVILEGED_PERMISSION = "service_token.mint_privileged"
 # people. Everything GLOBAL- or ORG-scoped is privileged by scope.
 _SERVICE_IDENTITY_PERMISSIONS = frozenset({
     "toolserver.delegate", "toolserver.register", "identity.verify", "delegation.verify",
+    "lakehouse.delegate", "lakehouse.introspect",
 })
 
 

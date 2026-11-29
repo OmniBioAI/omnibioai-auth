@@ -208,6 +208,17 @@ class Settings:
     # Service-only ToolServer registration credential (TES startup). Short:
     # it is requested immediately before the one POST /register_tools call.
     TOOLSERVER_REGISTRATION_TOKEN_EXPIRE_MINUTES = int(os.getenv("TOOLSERVER_REGISTRATION_TOKEN_EXPIRE_MINUTES", "5"))
+    # Workbench -> Lakehouse API delegation (ADR-LH-001). Lifetime reuses
+    # DELEGATED_EXECUTION_TOKEN_EXPIRE_MINUTES, hard-capped at 300 s in
+    # lakehouse_delegation_service. Fixed-window request budgets per
+    # *authenticated* client (record_attempt, same as service mint).
+    # Introspection is per Lakehouse request (30 s positive cache on the
+    # Lakehouse side, D-12), hence the larger default.
+    LAKEHOUSE_DELEGATION_RATE_LIMIT = max(1, int(os.getenv("LAKEHOUSE_DELEGATION_RATE_LIMIT", "600")))
+    LAKEHOUSE_DELEGATION_RATE_WINDOW_SECONDS = max(1, int(os.getenv("LAKEHOUSE_DELEGATION_RATE_WINDOW_SECONDS", "60")))
+    LAKEHOUSE_INTROSPECTION_RATE_LIMIT = max(1, int(os.getenv("LAKEHOUSE_INTROSPECTION_RATE_LIMIT", "6000")))
+    LAKEHOUSE_INTROSPECTION_RATE_WINDOW_SECONDS = max(
+        1, int(os.getenv("LAKEHOUSE_INTROSPECTION_RATE_WINDOW_SECONDS", "60")))
 
     # API-key exchange (POST /auth/api-keys/exchange): the gateway trades an
     # omni_sk_ key for a short-lived access token it forwards downstream.

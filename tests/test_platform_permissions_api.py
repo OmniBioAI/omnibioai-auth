@@ -67,6 +67,9 @@ STORAGE_LEDGER_WRITE_NAMES = {"storage_ledger.write"}
 # OmniBioAI BioRepository (Workbench `biorepo` app).
 BIOREPO_NAMES = {"biorepo.read", "biorepo.write", "biorepo.admin"}
 
+# Scientific Lakehouse (ADR-LH-001); no lakehouse.admin (C-1).
+LAKEHOUSE_NAMES = {"lakehouse.read", "lakehouse.write", "lakehouse.delegate", "lakehouse.introspect"}
+
 LEGACY_NAMES = {
     "manage_roles",
     "manage_licenses",
@@ -154,7 +157,8 @@ def test_response_contains_all_registered_permissions(client):
     # PR4's own docs undercounted this as "20" -- corrected here to the
     # actual registry size rather than perpetuating that error.
     # + 3 BioRepository entries (biorepo.read/write/admin).
-    assert len(REGISTRY) == 40
+    # + 4 Scientific Lakehouse entries (lakehouse.read/write/delegate/introspect).
+    assert len(REGISTRY) == 44
 
 
 def test_response_fields_match_permission_def_as_dict(client):
@@ -337,7 +341,7 @@ def test_platform_admin_can_get_registry_stats(client):
     assert body["legacy_permissions"] == len(LEGACY_NAMES)
     assert body["future_permissions"] == (
         len(FUTURE_NAMES) + len(SERVICE_MINT_NAMES) + len(LICENSE_ISSUE_NAMES) + len(STORAGE_LEDGER_WRITE_NAMES)
-        + len(BIOREPO_NAMES)
+        + len(BIOREPO_NAMES) + len(LAKEHOUSE_NAMES)
     )
     assert body["deprecated_permissions"] == 0
     assert sum(body["by_scope"].values()) == len(REGISTRY)
