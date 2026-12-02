@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core.permission_names import REGISTRY, PermissionScope, filter_registry
+from app.core.permission_names import REGISTRY, SERVICE_ONLY_PERMISSIONS, PermissionScope, filter_registry
 from app.db.models import OrganizationMembership
 from app.db.session import get_db
 from app.rbac import MANAGE_ALL_ORGS, get_current_user, get_org_membership_or_platform_admin
@@ -176,7 +176,10 @@ def list_organization_permissions(
     ORG/BOTH scope -- excluding GLOBAL entries the org-scoped create/edit
     guard (role_service._validate_org_scoped_permission_names) would
     reject anyway, so the picker this backs never even offers one."""
-    org_scoped = [p for p in filter_registry() if p.scope in (PermissionScope.ORG, PermissionScope.BOTH)]
+    org_scoped = [
+        p for p in filter_registry()
+        if p.scope in (PermissionScope.ORG, PermissionScope.BOTH) and p.name not in SERVICE_ONLY_PERMISSIONS
+    ]
     return [RolePermissionOut(**p.as_dict()) for p in org_scoped]
 
 
@@ -212,6 +215,13 @@ def update_organization_role(
         # A platform-wide role, or another org's custom role -- neither is
         # editable from this org's surface.
         raise HTTPException(404, "Role not found")
+    # Self-escalation guard for role edits (#107 review, B-1): editing a role
+    # the caller holds is the same as assigning themselves its new
+    # permissions, so it gets assign_organization_member_roles' guard.
+    if not _caller_is_platform_admin(user) and role.id in {r.id for r in caller_membership.roles}:
+        added = set(body.permissions) - {p.name for p in role.permissions}
+        if not added <= org_service.permissions_for_membership(caller_membership):
+            raise HTTPException(403, "Cannot modify a role you hold to grant yourself additional permissions")
     try:
         role = role_service.update_role_permissions(
             db, role, body.permissions, description=body.description, actor_user_id=int(user.get("sub")),

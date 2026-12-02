@@ -12,7 +12,7 @@ import difflib
 
 from sqlalchemy.orm import Session
 
-from app.core.permission_names import REGISTRY, PermissionScope, is_known_permission
+from app.core.permission_names import REGISTRY, SERVICE_ONLY_PERMISSIONS, PermissionScope, is_known_permission
 from app.db.models import Permission, Role, User, membership_roles, user_roles
 from app.services import audit_service
 from app.services.audit_service import AuditEventType
@@ -263,6 +263,10 @@ def resolve_roles(db: Session, role_names: list[str]) -> list[Role]:
 GLOBAL_SCOPE_PERMISSIONS = frozenset(
     p.name for p in REGISTRY.values() if p.scope == PermissionScope.GLOBAL
 )
+# What an org custom role may never hold, and what a role an org manager
+# assigns may never carry: platform-wide names plus the service-only
+# Lakehouse scopes (#107 review, B-1).
+ORG_FORBIDDEN_PERMISSIONS = GLOBAL_SCOPE_PERMISSIONS | SERVICE_ONLY_PERMISSIONS
 
 
 def resolve_roles_for_org(
@@ -300,7 +304,7 @@ def resolve_roles_for_org(
         if not role:
             raise ValueError(f"Unknown role: {name}")
         if not caller_is_platform_admin:
-            offending = GLOBAL_SCOPE_PERMISSIONS & {p.name for p in role.permissions}
+            offending = ORG_FORBIDDEN_PERMISSIONS & {p.name for p in role.permissions}
             if offending:
                 audit_service.log_event(
                     db, AuditEventType.ROLE_ASSIGNMENT_DENIED, actor_user_id=actor_user_id,
@@ -369,7 +373,7 @@ def _validate_org_scoped_permission_names(
     before raising, mirroring resolve_roles_for_org's layer-2 guard -- both
     denial paths get a trail, not just a 400 with nothing recorded."""
     _validate_permission_names(names)
-    offending = GLOBAL_SCOPE_PERMISSIONS & set(names)
+    offending = ORG_FORBIDDEN_PERMISSIONS & set(names)
     if offending:
         audit_service.log_event(
             db, AuditEventType.ROLE_ASSIGNMENT_DENIED, actor_user_id=actor_user_id,

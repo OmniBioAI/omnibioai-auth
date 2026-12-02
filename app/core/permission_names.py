@@ -240,6 +240,14 @@ _register(
     )
 )
 
+# Service-only names: never legal in an org custom role, never assignable by
+# an org manager through a role that carries them, and grantable to an OAuth
+# client only by a Platform Admin. Without this, an org manager could edit a
+# role they hold to include lakehouse.delegate/introspect and then mint a
+# client with it (#107 review, B-1). Kept separate from PermissionScope so the
+# registry's scope metadata (and GET /platform/permissions) is unchanged.
+SERVICE_ONLY_PERMISSIONS = frozenset({"lakehouse.delegate", "lakehouse.introspect"})
+
 
 # --- Platform (global) permissions -- legacy -------------------------------
 

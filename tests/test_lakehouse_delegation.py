@@ -136,14 +136,19 @@ def make_client(db, client, org_id, scopes):
 
 
 @pytest.fixture
-def world(client, db):
+def world(client, db, monkeypatch):
     """A Workbench client, a dedicated Lakehouse introspection client, and a user with
-    read+write in org 101 only. Fresh per test."""
+    read+write in org 101 only. Fresh per test. The two clients are the configured service
+    principals (LAKEHOUSE_DELEGATE_CLIENT_IDS / LAKEHOUSE_INTROSPECT_CLIENT_IDS); a test adds
+    another client to `world["delegates"]` / `world["introspectors"]` to make it one too."""
     user = make_user(db, {ORG_A: ["lakehouse.read", "lakehouse.write"]})
     wb_id, wb = make_client(db, client, ORG_A, WB_SCOPES)
     lh_id, lh = make_client(db, client, ORG_A, LH_SCOPES)
+    delegates, introspectors = {wb_id}, {lh_id}
+    monkeypatch.setattr(settings, "LAKEHOUSE_DELEGATE_CLIENT_IDS", delegates)
+    monkeypatch.setattr(settings, "LAKEHOUSE_INTROSPECT_CLIENT_IDS", introspectors)
     return {"user": user, "user_token": platform_token(db, user, ORG_A), "wb_id": wb_id, "wb": wb,
-            "lh_id": lh_id, "lh": lh}
+            "lh_id": lh_id, "lh": lh, "delegates": delegates, "introspectors": introspectors}
 
 
 def issue(client, w, *, caller=None, **body):
@@ -335,7 +340,8 @@ def test_scope_removed_from_live_client_is_refused_even_with_old_token(client, d
 
 
 def test_permission_outside_client_scope_is_denied(client, db, world):
-    _, read_only_client = make_client(db, client, ORG_A, ["lakehouse.delegate", "lakehouse.read"])
+    read_only_id, read_only_client = make_client(db, client, ORG_A, ["lakehouse.delegate", "lakehouse.read"])
+    world["delegates"].add(read_only_id)
     response = issue(client, world, caller=read_only_client, permissions=["lakehouse.write"])
     assert response.status_code == 403 and code(response) == "permission_denied"
 
@@ -591,6 +597,92 @@ def test_lakehouse_delegation_is_not_accepted_elsewhere(client, world):
     assert issue(client, world, caller=token).status_code == 401
 
 
+# --- only the configured service principals (#107 review, B-1) ----------------------------------
+
+def test_scoped_client_that_is_not_the_configured_delegator_cannot_request(client, db, world):
+    """Holding lakehouse.delegate is not enough: an org-created client with the Workbench scopes,
+    in the user's own org, is refused unless it is the configured delegating client."""
+    _, rogue = make_client(db, client, ORG_A, WB_SCOPES)
+    response = issue(client, world, caller=rogue)
+    assert response.status_code == 403 and code(response) == "service_not_allowed"
+    assert issue(client, world).status_code == 200  # the configured Workbench client still works
+
+
+def test_scoped_client_that_is_not_the_configured_introspector_cannot_introspect(client, db, world):
+    _, rogue = make_client(db, client, ORG_B, LH_SCOPES)
+    token = issued_token(client, world)
+    response = introspect(client, world, token, caller=rogue)
+    assert response.status_code == 403 and code(response) == "service_not_allowed"
+    assert valid(client, world, token) is True
+
+
+def test_unconfigured_deployment_refuses_every_caller(client, world, monkeypatch):
+    """Default config (no client ids listed): both endpoints are inert, whatever scopes exist."""
+    token = issued_token(client, world)
+    monkeypatch.setattr(settings, "LAKEHOUSE_DELEGATE_CLIENT_IDS", frozenset())
+    monkeypatch.setattr(settings, "LAKEHOUSE_INTROSPECT_CLIENT_IDS", frozenset())
+    assert code(issue(client, world)) == "service_not_allowed"
+    assert code(introspect(client, world, token)) == "service_not_allowed"
+
+
+def _config_in_subprocess(env_overrides):
+    """Import app.core.config in a fresh interpreter (no reload of the shared module)."""
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LAKEHOUSE_")}
+    env.update(env_overrides)
+    return subprocess.run(
+        [sys.executable, "-c", "from app.core.config import settings as s; "
+         "print(sorted(s.LAKEHOUSE_DELEGATE_CLIENT_IDS), sorted(s.LAKEHOUSE_INTROSPECT_CLIENT_IDS))"],
+        env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_default_config_lists_no_service_principal():
+    result = _config_in_subprocess({})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[] []"
+    listed = _config_in_subprocess({"LAKEHOUSE_DELEGATE_CLIENT_IDS": " wb , ",
+                                    "LAKEHOUSE_INTROSPECT_CLIENT_IDS": "lh"})
+    assert listed.stdout.strip() == "['wb'] ['lh']", listed.stderr
+
+
+def test_one_client_cannot_be_configured_as_both_principals():
+    result = _config_in_subprocess({"LAKEHOUSE_DELEGATE_CLIENT_IDS": "wb,shared",
+                                    "LAKEHOUSE_INTROSPECT_CLIENT_IDS": "shared"})
+    assert result.returncode != 0 and "D-12" in result.stderr
+
+
+def test_delegation_from_a_client_no_longer_configured_is_invalid(client, world):
+    token = issued_token(client, world)
+    world["delegates"].discard(world["wb_id"])
+    assert valid(client, world, token) is False
+
+
+def test_rogue_delegator_cannot_be_used_even_with_an_allowlisted_introspector(client, db, world, monkeypatch):
+    """A delegation minted by a client that is later dropped from the list never validates,
+    even though it was issued while listed."""
+    rogue_id, rogue = make_client(db, client, ORG_B, WB_SCOPES)
+    world["delegates"].add(rogue_id)
+    token = issued_token(client, world, caller=rogue)
+    world["delegates"].discard(rogue_id)
+    assert valid(client, world, token) is False
+
+
+def test_signing_failure_leaves_no_grant_row(client, db, world, monkeypatch):
+    """N-5: the grant is committed only after the token is signed."""
+    before = db.query(DelegatedExecutionGrant).count()
+
+    def boom(**_):
+        raise RuntimeError("signing unavailable")
+
+    monkeypatch.setattr(svc, "create_lakehouse_delegation_token", boom)
+    with pytest.raises(RuntimeError):
+        issue(client, world)
+    db.expire_all()
+    assert db.query(DelegatedExecutionGrant).count() == before
+
+
 # --- revocation and current authorization (§12) --------------------------------------------------
 
 def _grant(db, token):
@@ -710,7 +802,8 @@ def test_rate_limit_applies_per_authenticated_client(client, world, monkeypatch,
     assert statuses == [200, 200, 200, 429, 429]
     assert introspect(client, world, token).json()["detail"]["code"] == "rate_limited"
     # a different (legitimate) introspection client is unaffected
-    _, other = make_client(db, client, ORG_B, LH_SCOPES)
+    other_id, other = make_client(db, client, ORG_B, LH_SCOPES)
+    world["introspectors"].add(other_id)
     assert introspect(client, world, token, caller=other).status_code == 200
     events = db.query(AuditEvent).filter(
         AuditEvent.event_type == "lakehouse_delegation_introspection_denied").all()
