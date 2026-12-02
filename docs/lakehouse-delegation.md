@@ -14,6 +14,29 @@ Implements ADR-LH-001 (accepted 2026-11-27, decisions D-1 to D-12), stage one. I
 
 A client that holds both `lakehouse.delegate` and `lakehouse.introspect` is refused by both endpoints (D-12 credential separation). No default role grants any `lakehouse.*` permission. Real role grants need owner review (ADR C-2). `lakehouse.admin` is not registered (C-1).
 
+### Who can be a service principal
+
+Holding the scope is necessary but not sufficient. Both endpoints also require the caller's `client_id` to be configured:
+
+| Setting | Meaning |
+|---|---|
+| `LAKEHOUSE_DELEGATE_CLIENT_IDS` | comma-separated client ids allowed to request delegations (the Workbench client) |
+| `LAKEHOUSE_INTROSPECT_CLIENT_IDS` | comma-separated client ids allowed to introspect (the Lakehouse API client) |
+
+- Both default to empty, so a deployment with nothing configured refuses every caller (`403 service_not_allowed`). The routes are mounted but inert by configuration, not just by data.
+- Startup fails if one client id is in both lists (D-12).
+- Introspection re-checks the list live: a delegation issued by a client that has since been removed from `LAKEHOUSE_DELEGATE_CLIENT_IDS` answers `valid: false`.
+- The delegating client is a platform-level principal. Its own org does not limit which org a delegation is for; the user's verified session org does.
+
+`lakehouse.delegate` and `lakehouse.introspect` are **service-only** (`SERVICE_ONLY_PERMISSIONS` in `app/core/permission_names.py`):
+
+- no org custom role can hold them, whoever creates or edits it;
+- the org permission picker does not offer them;
+- an org manager cannot assign any role that carries them;
+- org membership never counts as holding them when an OAuth client is created. Only a Platform Admin (`manage_all_orgs`) can create a client with them.
+
+An org manager also cannot add a permission they do not already hold to an org role they hold (the same self-escalation rule as role assignment).
+
 ## `POST /service/delegations/lakehouse`
 
 - **Caller:** `Authorization: Bearer <Workbench client_credentials token>`.
@@ -37,7 +60,7 @@ Granted permissions = requested ∩ the user's live permissions (global roles pl
 | Status | `detail.code` | When |
 |---|---|---|
 | 401 | `invalid_service_token` | caller bearer missing, malformed, expired or revoked; client revoked or expired; client/org mismatch |
-| 403 | `service_not_allowed` | authenticated, but not a delegating client: a user token, a client without `lakehouse.delegate` (in its token **and** on the live client), or a client that also holds `lakehouse.introspect` |
+| 403 | `service_not_allowed` | authenticated, but not a delegating client: a user token, a client without `lakehouse.delegate` (in its token **and** on the live client), a client that also holds `lakehouse.introspect`, or a client not listed in `LAKEHOUSE_DELEGATE_CLIENT_IDS` |
 | 400 | `invalid_permission` | a permission outside {`lakehouse.read`, `lakehouse.write`} (including `lakehouse.admin`) |
 | 401 | `invalid_initiating_token` | the initiating token is not a currently usable user **access** token: refresh, service, ToolServer or Lakehouse delegation tokens, expired, revoked, or the user is not active |
 | 400 | `organization_required` | no session org and no `organization_id` |
@@ -65,7 +88,15 @@ Every error body is `{"detail": {"code": ..., "message": <fixed string>}}`.
 
 There is no `email` or other personal data. Signing uses the existing Auth signing model (`app.core.jwt._sign`; stage one, D-3). The Lakehouse never verifies a signature itself and never holds `AUTH_SECRET_KEY`. The platform verifier (`decode_token`) and ToolServer introspection both reject this token, because the audience and type differ.
 
-**Grant:** one `delegated_execution_grants` row per delegation, with `audience = 'lakehouse-api'`. It is the same table and the same revocation columns (`revoked_at`, `revoked_reason`) as ToolServer delegations, so no migration is needed. The grant's `expires_at` equals the token's `exp`.
+**Grant:** one `delegated_execution_grants` row per delegation, with `audience = 'lakehouse-api'`. It is the same table as ToolServer delegations, so no migration is needed. The grant's `expires_at` equals the token's `exp`. The row is written only after the token is signed, so a signing failure leaves no row behind.
+
+**Revocation:** there is **no endpoint that revokes a single delegation**. Introspection honours `revoked_at` and the jti blacklist, but nothing in Auth writes them for Lakehouse delegations. In practice a delegation ends when one of the following happens:
+
+- it expires (≤ 300 s);
+- the user, the membership or the org is deactivated;
+- the user loses the permission;
+- the delegating client is revoked, descoped or removed from `LAKEHOUSE_DELEGATE_CLIENT_IDS`;
+- someone writes `revoked_at` or a `revoked_tokens` row directly (manual DB or Redis write).
 
 ## `POST /service/delegations/lakehouse/introspect`
 
@@ -75,7 +106,7 @@ There is no `email` or other personal data. Signing uses the existing Auth signi
 | Status | Meaning |
 |---|---|
 | 401 `invalid_service_token` | caller unauthenticated or invalid (same rules as issuance) |
-| 403 `service_not_allowed` | an authenticated caller that is not the dedicated introspection client (the Workbench credential included) |
+| 403 `service_not_allowed` | an authenticated caller that is not the dedicated introspection client (the Workbench credential included, and any client not listed in `LAKEHOUSE_INTROSPECT_CLIENT_IDS`) |
 | 429 `rate_limited` | per-client budget `LAKEHOUSE_INTROSPECTION_RATE_LIMIT` / `..._WINDOW_SECONDS` (default 6000 / 60 s) |
 | 503 | revocation state unavailable: the Lakehouse must answer 503, not fall back (D-12) |
 | 200 `{"valid": false, ...nulls}` | the token is not a currently valid Lakehouse delegation. The reason is never disclosed. |
@@ -103,12 +134,17 @@ There is no `email` or other personal data. Signing uses the existing Auth signi
 - **Grant:**
   - the grant row exists, is unrevoked and unexpired, has the `lakehouse-api` audience, and matches the claims exactly.
 - **Live authorization state:**
-  - the delegating client is active, unexpired, still holds `lakehouse.delegate` (and not `lakehouse.introspect`), and still holds every granted permission;
+  - the delegating client is active, unexpired, still listed in `LAKEHOUSE_DELEGATE_CLIENT_IDS`, still holds `lakehouse.delegate` (and not `lakehouse.introspect`), and still holds every granted permission;
   - the user is active;
   - the org is active and the membership is active;
   - the granted permissions are still within the user's live permissions.
 
 Invalid answers are logged at INFO on `omnibioai.auth.lakehouse_delegation` with a category and the delegation id only. Tokens are never logged.
+
+**Accepted risks:**
+
+- **Logout does not end a delegation.** Introspection does not re-check the initiating session or its jti. A delegation outlives the user's logout by up to its remaining lifetime (≤ 300 s), plus the Lakehouse's ≤ 30 s positive cache. This is the same as the ToolServer path.
+- **Introspection is an identity oracle.** A valid answer discloses user id, org and permissions for any Lakehouse delegation, across all orgs. This is acceptable only because exactly one configured client (`LAKEHOUSE_INTROSPECT_CLIENT_IDS`) can introspect, and only a Platform Admin can give a client the scope.
 
 ## Lakehouse-side contract (for the Lakehouse integration phase, 5-G.3; not implemented here)
 

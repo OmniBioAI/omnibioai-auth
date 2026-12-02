@@ -11,9 +11,10 @@ Author:
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.permission_names import SERVICE_ONLY_PERMISSIONS
 from app.db.models import OAuthClient, OrganizationMembership
 from app.db.session import get_db
-from app.rbac import get_current_user, require_org_permission_or_platform_admin
+from app.rbac import MANAGE_ALL_ORGS, get_current_user, require_org_permission_or_platform_admin
 from app.schemas.oauth_client import OAuthClientCreate, OAuthClientCreated, OAuthClientOut
 from app.services import oauth_client_service, org_service
 
@@ -48,9 +49,15 @@ def create_oauth_client(
     membership: OrganizationMembership = Depends(require_org_permission_or_platform_admin(MANAGE_OAUTH_CLIENTS)),
     user: dict = Depends(get_current_user),
 ):
-    caller_permissions = org_service.permissions_for_membership(membership)
-    if MANAGE_LICENSES in (user.get("permissions") or []):
+    global_permissions = user.get("permissions") or []
+    # Service-only scopes (lakehouse.delegate/introspect) are never covered by
+    # org membership, even if a role somehow carries them; only a Platform
+    # Admin may put them on a client (#107 review, B-1).
+    caller_permissions = org_service.permissions_for_membership(membership) - SERVICE_ONLY_PERMISSIONS
+    if MANAGE_LICENSES in global_permissions:
         caller_permissions = caller_permissions | {LICENSE_ISSUE}
+    if MANAGE_ALL_ORGS in global_permissions:
+        caller_permissions = caller_permissions | SERVICE_ONLY_PERMISSIONS
     try:
         oauth_client, client_secret = oauth_client_service.create_oauth_client(
             db, org_id, membership.user_id, body.name, body.scopes, caller_permissions

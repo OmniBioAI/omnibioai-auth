@@ -219,6 +219,18 @@ class Settings:
     LAKEHOUSE_INTROSPECTION_RATE_LIMIT = max(1, int(os.getenv("LAKEHOUSE_INTROSPECTION_RATE_LIMIT", "6000")))
     LAKEHOUSE_INTROSPECTION_RATE_WINDOW_SECONDS = max(
         1, int(os.getenv("LAKEHOUSE_INTROSPECTION_RATE_WINDOW_SECONDS", "60")))
+    # The intended service principals, by OAuth client_id (comma-separated):
+    # the Workbench client may request delegations, the dedicated Lakehouse API
+    # client may introspect them. Holding the scope is necessary but not
+    # sufficient (#107 review, B-1). Empty (the default) refuses every caller,
+    # so both endpoints are inert until an owner provisions and lists a client.
+    LAKEHOUSE_DELEGATE_CLIENT_IDS = frozenset(
+        v.strip() for v in os.getenv("LAKEHOUSE_DELEGATE_CLIENT_IDS", "").split(",") if v.strip())
+    LAKEHOUSE_INTROSPECT_CLIENT_IDS = frozenset(
+        v.strip() for v in os.getenv("LAKEHOUSE_INTROSPECT_CLIENT_IDS", "").split(",") if v.strip())
+    if LAKEHOUSE_DELEGATE_CLIENT_IDS & LAKEHOUSE_INTROSPECT_CLIENT_IDS:
+        raise RuntimeError("A client may not be listed in both LAKEHOUSE_DELEGATE_CLIENT_IDS and "
+                           "LAKEHOUSE_INTROSPECT_CLIENT_IDS (D-12)")
 
     # API-key exchange (POST /auth/api-keys/exchange): the gateway trades an
     # omni_sk_ key for a short-lived access token it forwards downstream.

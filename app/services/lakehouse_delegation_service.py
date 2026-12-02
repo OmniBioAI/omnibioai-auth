@@ -94,15 +94,18 @@ def _client_is_active(client: OAuthClient | None) -> bool:
 
 
 def _authenticate_service(db: Session, service_token: str | None, required_scope: str,
-                          forbidden_scope: str) -> tuple[dict, OAuthClient]:
+                          forbidden_scope: str, allowed_client_ids: frozenset[str]) -> tuple[dict, OAuthClient]:
     """Verify a client_credentials bearer and its live client record.
 
     401 for anything that is not a currently valid service credential
     (missing, malformed, expired, revoked, client disabled/expired, org
     mismatch). 403 `service_not_allowed` for an authenticated principal that
     may not use this capability: a user token, a client lacking
-    `required_scope` (in the token *and* on the live client), or a client
-    that also holds `forbidden_scope` (credential separation, D-12).
+    `required_scope` (in the token *and* on the live client), a client
+    that also holds `forbidden_scope` (credential separation, D-12), or a
+    client that is not one of the configured service principals
+    (`allowed_client_ids`: holding the scope alone is not enough, since an
+    org-created client could hold it).
     503 propagates when revocation state is unavailable.
     """
     if not service_token:
@@ -131,15 +134,19 @@ def _authenticate_service(db: Session, service_token: str | None, required_scope
         raise LakehouseDelegationError(403, SERVICE_NOT_ALLOWED)
     if forbidden_scope in token_scopes or forbidden_scope in current_scopes:
         raise LakehouseDelegationError(403, SERVICE_NOT_ALLOWED)
+    if client.client_id not in allowed_client_ids:
+        raise LakehouseDelegationError(403, SERVICE_NOT_ALLOWED)
     return payload, client
 
 
 def authenticate_delegating_client(db: Session, service_token: str | None) -> tuple[dict, OAuthClient]:
-    return _authenticate_service(db, service_token, DELEGATION_SCOPE, INTROSPECTION_SCOPE)
+    return _authenticate_service(db, service_token, DELEGATION_SCOPE, INTROSPECTION_SCOPE,
+                                 settings.LAKEHOUSE_DELEGATE_CLIENT_IDS)
 
 
 def authenticate_introspection_client(db: Session, service_token: str | None) -> tuple[dict, OAuthClient]:
-    return _authenticate_service(db, service_token, INTROSPECTION_SCOPE, DELEGATION_SCOPE)
+    return _authenticate_service(db, service_token, INTROSPECTION_SCOPE, DELEGATION_SCOPE,
+                                 settings.LAKEHOUSE_INTROSPECT_CLIENT_IDS)
 
 
 def _initiating_identity(db: Session, token: str) -> tuple[dict, User]:
@@ -229,12 +236,13 @@ def issue(db: Session, *, service_payload: dict, client: OAuthClient, initiating
         permissions=sorted(requested), audience=LAKEHOUSE_AUDIENCE,
         expires_at=issued_at + timedelta(seconds=ttl),
     )
-    db.add(grant)
-    db.commit()
+    # Sign before committing, so a signing failure leaves no orphan grant row.
     token = create_lakehouse_delegation_token(
         client_id=client.client_id, user_id=user.id, organization_id=org_id, permissions=sorted(requested),
         delegation_id=delegation_id, issued_at=issued_at, lifetime_seconds=ttl,
     )
+    db.add(grant)
+    db.commit()
     return IssuedDelegation(token=token, grant=grant, expires_in=ttl)
 
 
@@ -313,7 +321,8 @@ def introspect(db: Session, token: str) -> dict:
     if not _client_is_active(client):
         raise Invalid("client_inactive", delegation_id)
     client_scopes = set(client.scopes or [])
-    if DELEGATION_SCOPE not in client_scopes or INTROSPECTION_SCOPE in client_scopes:
+    if (DELEGATION_SCOPE not in client_scopes or INTROSPECTION_SCOPE in client_scopes
+            or client.client_id not in settings.LAKEHOUSE_DELEGATE_CLIENT_IDS):
         raise Invalid("client_not_allowed", delegation_id)
     if not set(grant.permissions) <= client_scopes:
         raise Invalid("client_scope_removed", delegation_id)
