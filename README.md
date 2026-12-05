@@ -445,6 +445,19 @@ Apply database migrations before starting a deployed instance. For a fresh
 database, run `alembic upgrade head`; for an existing pre-Alembic database,
 follow `docs/MIGRATIONS.md` and stamp the baseline before upgrading.
 
+### Creating a local user without email (operator command)
+
+When email delivery is not configured, an operator can create a local account
+with an **active** membership in one organization from inside the Auth
+container (no HTTP endpoint; see `docs/create-local-user.md`):
+
+```bash
+docker exec -i <auth container> python -m scripts.create_local_user \
+  --email <email> --org-id <id> --role <org role> [--role ...] \
+  --actor-email <platform admin email> --password-stdin [--dry-run] \
+  < <0600 password file>
+```
+
 ---
 
 ## Environment Variables
@@ -579,6 +592,7 @@ suites per feature area:
 | OAuth | `test_oauth.py`, `test_oauth_clients.py`, `test_oauth_token.py` |
 | Organizations, teams, roles | `test_orgs.py`, `test_teams.py`, `test_roles.py`, `test_organization_role_assignment_api.py` |
 | PR13 (dynamic RBAC activation) | `test_pr13_role_catalog_crud.py`, `test_pr13_role_org_scope.py`, `test_pr13_escalation_guards.py`, `test_pr13_jwt_permission_merge.py` |
+| Operator commands | `test_create_local_user.py` |
 | Platform administration | `test_platform_admin.py`, `test_platform_admin_api.py`, `test_platform_users_api.py`, `test_platform_roles_api.py`, `test_platform_role_detail_api.py`, `test_platform_permissions_api.py` |
 | Audit | `test_audit_ledger.py`, `test_pr11_identity_audit.py` |
 | JWT / tokens | `test_jwt_iss_aud.py`, `test_jwt_org_context.py`, `test_rs256_jwks.py`, `test_refresh_rotation.py`, `test_token_revocation.py`, `test_session_cookie.py` |

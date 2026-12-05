@@ -50,6 +50,10 @@ class AuditEventType:
     # for the full discovery this set was built from.
     USER_ENABLED = "user_enabled"
     USER_DISABLED = "user_disabled"
+    # #111: a local account created by an operator with
+    # scripts/create_local_user.py. Never the password or its hash in
+    # metadata; the actor is self-asserted (actor_assertion).
+    USER_CREATED = "user_created"
     API_KEY_CREATED = "api_key_created"
     # Never the key itself in metadata -- only masked_key()'s first group.
     LICENSE_GENERATED = "license_generated"
