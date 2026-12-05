@@ -16,7 +16,8 @@ Purpose:
     active platform admin and recorded with actor_assertion
     "self_asserted_cli". Because of that, role resolution is stricter than
     the API's platform-admin path: a role carrying any platform-wide,
-    service-only or unregistered permission is refused.
+    service-only or unregistered permission is refused (shared with
+    scripts/assign_role.py in operator_cli_common).
 
 Author:
     Manish Kumar <manish@omnibioai.org>
@@ -28,20 +29,21 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.password_policy import PasswordPolicyError, validate_new_password
-from app.core.permission_names import is_known_permission
 from app.core.security import hash_password
-from app.db.models import Organization, OrganizationMembership, User
-from app.rbac import MANAGE_ALL_ORGS
+from app.db.models import OrganizationMembership, User
 from app.services import audit_service, role_service
 from app.services.audit_service import AuditEventType
+from app.services.operator_cli_common import (
+    ACTOR_ASSERTION,
+    CLI_METHOD as CREATION_METHOD,
+    OperatorValidationError,
+    check_write_requires_execute,
+    resolve_actor,
+    resolve_org,
+    resolve_roles,
+)
 
-ACTOR_ASSERTION = "self_asserted_cli"
-CREATION_METHOD = "admin_cli"
 MEMBERSHIP_REASON = "admin_created"
-
-# #110: an org grant of lakehouse.write must come with workflow.execute.
-LAKEHOUSE_WRITE = "lakehouse.write"
-WORKFLOW_EXECUTE = "workflow.execute"
 
 
 class LocalUserError(Exception):
@@ -75,56 +77,6 @@ def _validate_email(email: str) -> str:
     return email
 
 
-def _resolve_actor(db: Session, actor_email: str) -> User:
-    actor = db.query(User).filter(User.email == (actor_email or "").strip()).first()
-    if actor is None or actor.status != "active":
-        raise LocalUserValidationError("Actor is not an existing active user")
-    if MANAGE_ALL_ORGS not in role_service.permissions_for_roles(actor.roles):
-        raise LocalUserValidationError(f"Actor does not hold the platform-admin permission {MANAGE_ALL_ORGS}")
-    return actor
-
-
-def _resolve_org(db: Session, org_id: int) -> Organization:
-    org = db.query(Organization).filter(Organization.id == org_id).first()
-    if org is None:
-        raise LocalUserValidationError(f"Organization {org_id} does not exist")
-    if org.status != "active":
-        raise LocalUserValidationError(f"Organization {org_id} is not active")
-    return org
-
-
-def _resolve_roles(db: Session, role_names: list[str], org: Organization, actor: User) -> list:
-    if not role_names:
-        raise LocalUserValidationError("At least one --role is required")
-    if len(set(role_names)) != len(role_names):
-        raise LocalUserValidationError("Duplicate --role")
-    try:
-        # The actor was checked to be a platform admin, so this does not
-        # take the org-manager refusal path (which would write a
-        # ROLE_ASSIGNMENT_DENIED row and commit). The stricter check below
-        # replaces it.
-        roles = role_service.resolve_roles_for_org(
-            db, role_names, org.id, caller_is_platform_admin=True, actor_user_id=actor.id,
-        )
-    except ValueError as exc:
-        raise LocalUserValidationError(str(exc)) from exc
-
-    for role in roles:
-        perms = {p.name for p in role.permissions}
-        forbidden = perms & role_service.ORG_FORBIDDEN_PERMISSIONS
-        unknown = {p for p in perms if not is_known_permission(p)}
-        if forbidden or unknown:
-            raise LocalUserValidationError(
-                f"Role {role.name!r} carries permissions this command cannot grant: "
-                f"{', '.join(sorted(forbidden | unknown))}"
-            )
-
-    effective = role_service.permissions_for_roles(roles)
-    if LAKEHOUSE_WRITE in effective and WORKFLOW_EXECUTE not in effective:
-        raise LocalUserValidationError(f"{LAKEHOUSE_WRITE} requires {WORKFLOW_EXECUTE} in the same membership")
-    return roles
-
-
 def create_local_user(
     db: Session,
     *,
@@ -153,9 +105,13 @@ def create_local_user(
     if db.query(User).filter(User.email == email).first() is not None:
         raise LocalUserConflict("A user with this email already exists")
 
-    org = _resolve_org(db, org_id)
-    actor = _resolve_actor(db, actor_email)
-    roles = _resolve_roles(db, role_names, org, actor)
+    try:
+        org = resolve_org(db, org_id)
+        actor = resolve_actor(db, actor_email)
+        roles = resolve_roles(db, role_names, org, actor)
+        check_write_requires_execute(role_service.permissions_for_roles(roles))
+    except OperatorValidationError as exc:
+        raise LocalUserValidationError(str(exc)) from None
     role_list = sorted(r.name for r in roles)
 
     user = User(email=email, hashed_password=hash_password(password), status="active")
