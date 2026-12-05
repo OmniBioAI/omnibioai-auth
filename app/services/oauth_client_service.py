@@ -49,6 +49,9 @@ def create_oauth_client(
     name: str,
     scopes: list[str],
     caller_permissions: set[str],
+    *,
+    extra_metadata: dict | None = None,
+    commit: bool = True,
 ) -> tuple[OAuthClient, str]:
     """Returns (OAuthClient row, plaintext client_secret). The plaintext is
     never persisted -- only its sha256 hash is stored -- so this is the
@@ -69,6 +72,9 @@ def create_oauth_client(
     otherwise trigger there too (it can never be in caller_permissions
     either, since every real permission a caller can hold is already
     registry-valid by construction).
+
+    `extra_metadata` is merged into the audit metadata; commit=False leaves
+    the transaction to the caller (scripts/create_lakehouse_clients.py).
     """
     for scope in scopes:
         if not is_known_permission(scope):
@@ -106,10 +112,14 @@ def create_oauth_client(
         db, AuditEventType.OAUTH_CLIENT_CREATED, actor_user_id=creator_user_id,
         organization_id=organization_id, resource_type="oauth_client", resource_id=oauth_client.id,
         after_state={"name": oauth_client.name, "scopes": oauth_client.scopes, "status": oauth_client.status},
-        metadata={"client_id": oauth_client.client_id, "client_name": oauth_client.name, "scopes": oauth_client.scopes},
+        metadata={
+            **(extra_metadata or {}),
+            "client_id": oauth_client.client_id, "client_name": oauth_client.name, "scopes": oauth_client.scopes,
+        },
         commit=False,
     )
-    db.commit()
+    if commit:
+        db.commit()
     return oauth_client, client_secret
 
 

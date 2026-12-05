@@ -470,6 +470,20 @@ docker exec -i <auth container> python -m scripts.assign_role \
   --actor-email <platform admin email> [--dry-run]
 ```
 
+### Creating the Lakehouse OAuth clients (operator command)
+
+To create the Lakehouse Workbench client `lakehouse-workbench`
+(`lakehouse.delegate` + `lakehouse.read` + `lakehouse.write`) and the
+introspection client `lakehouse-introspection` (`lakehouse.introspect`) in one
+organization, run inside the Auth container (no HTTP endpoint). A real run
+requires `--json` and a redirected stdout; the secrets appear only in that one
+JSON object. See `docs/create-lakehouse-clients.md`:
+
+```bash
+(umask 077; docker exec <auth container> python -m scripts.create_lakehouse_clients \
+  --org-id <id> --actor-email <platform admin email> --json > <new file>)
+```
+
 ---
 
 ## Environment Variables
@@ -604,7 +618,7 @@ suites per feature area:
 | OAuth | `test_oauth.py`, `test_oauth_clients.py`, `test_oauth_token.py` |
 | Organizations, teams, roles | `test_orgs.py`, `test_teams.py`, `test_roles.py`, `test_organization_role_assignment_api.py` |
 | PR13 (dynamic RBAC activation) | `test_pr13_role_catalog_crud.py`, `test_pr13_role_org_scope.py`, `test_pr13_escalation_guards.py`, `test_pr13_jwt_permission_merge.py` |
-| Operator commands | `test_create_local_user.py`, `test_assign_role.py` |
+| Operator commands | `test_create_local_user.py`, `test_assign_role.py`, `test_create_lakehouse_clients.py` |
 | Platform administration | `test_platform_admin.py`, `test_platform_admin_api.py`, `test_platform_users_api.py`, `test_platform_roles_api.py`, `test_platform_role_detail_api.py`, `test_platform_permissions_api.py` |
 | Audit | `test_audit_ledger.py`, `test_pr11_identity_audit.py` |
 | JWT / tokens | `test_jwt_iss_aud.py`, `test_jwt_org_context.py`, `test_rs256_jwks.py`, `test_refresh_rotation.py`, `test_token_revocation.py`, `test_session_cookie.py` |
